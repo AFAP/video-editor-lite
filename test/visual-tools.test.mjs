@@ -8,9 +8,11 @@ import {normalizeVisualTransform,visualGeometry} from '../visual-transform.mjs';
 import {renderTimeline} from '../timeline-render.mjs';
 
 test('visual transform schema bounds rotation, rejects unsafe values and keeps old projects compatible',()=>{
-  assert.deepEqual(normalizeVisualTransform(),{fit:'contain',rotation:0,flipX:false,flipY:false});
+  assert.deepEqual(normalizeVisualTransform(),{fit:'contain',fill:'black',rotation:0,flipX:false,flipY:false});
   for(const value of ['90',NaN,Infinity,181])assert.throws(()=>normalizeVisualTransform({rotation:value}),/旋转/);
   assert.throws(()=>normalizeVisualTransform({fit:'eval(iw)'}),/适配/);assert.throws(()=>normalizeVisualTransform({flipX:'false'}),/翻转/);
+  assert.throws(()=>normalizeVisualTransform({fill:'gradient'}),/背景填充/);
+  assert.equal(normalizeVisualTransform({fill:'blur'}).fill,'blur');
   assert.equal(visualGeometry(80,40,80,80,{rotation:90}).dw,80);
   assert.equal(visualGeometry(80,40,80,80,{fit:'cover'}).dh,80);
 });
@@ -28,6 +30,7 @@ test('real FFmpeg: fit, cover, rotate, flip and animated rotated images produce 
     for(const [name,transform,checks]of [
       ['contain',{},[[10,5,[0,0,0]],[10,30,[255,0,0]]]],
       ['cover',{fit:'cover'},[[10,5,[255,0,0]],[65,65,[255,255,0]]]],
+      ['blur-fill',{fill:'blur'},[[10,30,[255,0,0]]]],
       ['rotate',{rotation:90},[[5,5,[0,0,0]],[25,10,[0,255,0]],[55,10,[255,0,0]]]],
       ['flipX',{flipX:true},[[10,30,[0,0,255]],[65,30,[255,0,0]]]],
       ['flipY',{flipY:true},[[10,30,[0,255,0]],[65,30,[255,255,0]]]],
@@ -36,6 +39,11 @@ test('real FFmpeg: fit, cover, rotate, flip and animated rotated images produce 
       const output=join(folder,name+'.mp4');
       await renderTimeline({clips:[{kind:'image',path:image,in:0,out:.5,start:0,layer:1,...transform}],texts:[],width:80,height:80,fps:24,preset:'ultrafast',crf:10,outPath:output,duration:.5,progress:0},{ffmpeg,run,overlays:new Map(),work:folder});
       const data=frame(output);for(const [x,y,expected]of checks)if(expected)color(data,x,y,expected);else assert.ok(Math.max(...pixel(data,x,y))>130,'cover at an angle must cover the entire canvas');
+      if(name==='blur-fill'){
+        // 上下原本是黑边的位置改成同一帧的模糊填充，中心仍是清晰的画面
+        for(const [x,y] of [[10,5],[70,5],[10,75],[70,75]])assert.ok(Math.max(...pixel(data,x,y))>40,`blur fills the letterbox at ${x},${y}`);
+        assert.ok(Math.max(...pixel(data,70,5))-Math.min(...pixel(data,70,5))>20,'blurred fill is a soft copy, not a flat colour');
+      }
     }
     const output=join(folder,'animated-rotated.mp4');
     await renderTimeline({clips:[{kind:'image',path:image,in:0,out:1,start:0,layer:1,rotation:90,keyframes:{scale:[{time:0,value:.5},{time:1,value:1}],ox:[{time:0,value:-.1},{time:1,value:.1}]}}],texts:[],width:80,height:80,fps:24,preset:'ultrafast',crf:10,outPath:output,duration:1,progress:0},{ffmpeg,run,overlays:new Map(),work:folder});

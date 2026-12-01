@@ -2116,6 +2116,7 @@ main{grid-template-rows:minmax(0,1fr) var(--timeline-height,310px)}
         <div class="fld"><span>水平</span><input type="range" id="cpOx" min="-50" max="50" step="0.1" aria-label="画面水平偏移"><label class="transform-number"><input type="number" id="cpOxNumber" min="-50" max="50" step="0.1" value="0" aria-label="画面水平偏移百分比"><span>%</span></label><button class="value-reset" id="cpOxReset" title="重置水平位置" aria-label="重置水平位置">↺</button></div>
         <div class="fld"><span>垂直</span><input type="range" id="cpOy" min="-50" max="50" step="0.1" aria-label="画面垂直偏移"><label class="transform-number"><input type="number" id="cpOyNumber" min="-50" max="50" step="0.1" value="0" aria-label="画面垂直偏移百分比"><span>%</span></label><button class="value-reset" id="cpOyReset" title="重置垂直位置" aria-label="重置垂直位置">↺</button></div>
         <div class="fld"><span>适配</span><select id="cpFit" aria-label="画面适配"><option value="contain">完整显示</option><option value="cover">铺满裁切</option></select></div>
+        <div class="fld"><span>背景填充</span><select id="cpFill" aria-label="画面背景填充"><option value="black">黑底</option><option value="blur">模糊填充</option></select></div>
         <div class="fld"><span>旋转</span><input type="range" id="cpRotation" min="-180" max="180" step="0.1" value="0" aria-label="画面旋转"><label class="transform-number"><input type="number" id="cpRotationNumber" min="-180" max="180" step="0.1" value="0" aria-label="画面旋转角度"><span>°</span></label><button class="value-reset" id="cpRotationReset" title="重置旋转" aria-label="重置旋转">↺</button></div>
         <div class="kf-actions"><button class="btn sm" id="cpRotateLeft">↶ 90°</button><button class="btn sm" id="cpRotateRight">↷ 90°</button><label class="chk"><input type="checkbox" id="cpFlipX">水平翻转</label><label class="chk"><input type="checkbox" id="cpFlipY">垂直翻转</label></div>
         <div id="imageMotionControls"><div class="fld"><span>图片动效</span><select id="imageMotionPreset" aria-label="图片动效预设"><option value="zoomIn">缓慢推近</option><option value="zoomOut">缓慢拉远</option><option value="panLeft">向左平移</option><option value="panRight">向右平移</option><option value="panUp">向上平移</option><option value="panDown">向下平移</option><option value="none">清除缩放 / 位置动效</option></select></div><button class="btn sm" id="btnApplyImageMotion">应用到所选图片</button><p class="note">动效按片段时长生成，使用铺满画布，替换缩放与位置关键帧。</p></div>
@@ -3203,11 +3204,12 @@ function drawKeyedImage(g,frame,clip,x,y,dw,dh,iw,ih){
 }
 // Static visual settings. Animation continues to use source-relative keyframes.
 function normalizeVisualTransform(clip={}) {
-  const fit=clip.fit??'contain',rotation=clip.rotation??0;
+  const fit=clip.fit??'contain',rotation=clip.rotation??0,fill=clip.fill??'black';
   if(!['contain','cover'].includes(fit))throw Error('画面适配方式无效');
+  if(!['black','blur'].includes(fill))throw Error('画面背景填充方式无效');
   if(!Number.isFinite(rotation)||rotation < -180||rotation > 180)throw Error('旋转角度需为 -180～180 度');
   for(const key of ['flipX','flipY'])if(clip[key]!==undefined&&typeof clip[key]!=='boolean')throw Error('画面翻转参数无效');
-  return {fit,rotation,flipX:clip.flipX===true,flipY:clip.flipY===true};
+  return {fit,fill,rotation,flipX:clip.flipX===true,flipY:clip.flipY===true};
 }
 
 function visualGeometry(iw,ih,W,H,clip={}) {
@@ -3222,6 +3224,16 @@ function drawSourceFrame(g,source,clip,W,H){
   const frame=source.kind==='image'?source.img:mediaForClip(clip)?.el;
   const iw=source.kind==='image'?(frame?.naturalWidth||frame?.width):frame?.videoWidth,ih=source.kind==='image'?(frame?.naturalHeight||frame?.height):frame?.videoHeight;
   if(!frame||!iw||!ih||frame.complete===false||source.kind!=='image'&&frame.readyState<2)return;
+  // 模糊填充：先把同一帧铺满画布并模糊当背景，再叠上完整画面；抠像片段不铺背景。
+  if(clip.fill==='blur'&&!clip.colorKey){
+    const cover=Math.max(W/iw,H/ih);
+    g.save();
+    try{
+      if('filter' in g)g.filter='blur('+Math.max(8,Math.round(Math.min(W,H)/26))+'px)';
+      g.drawImage(frame,(W-iw*cover)/2,(H-ih*cover)/2,iw*cover,ih*cover);
+    }catch{}
+    finally{g.filter='none';g.restore();}
+  }
   const {angle,dw,dh}=visualGeometry(iw,ih,W,H,clip);
   g.save();
   try{g.translate(W/2+(Number(clip.ox)||0)*W,H/2+(Number(clip.oy)||0)*H);g.rotate(angle);g.scale(clip.flipX?-1:1,clip.flipY?-1:1);drawKeyedImage(g,frame,clip,-dw/2,-dh/2,dw,dh,iw,ih);}catch{}finally{g.restore();}
@@ -4043,7 +4055,7 @@ $('#cpMuted').addEventListener('change', () => {
 $('#cpReset').addEventListener('click', () => {
   const clip = selectedClip();
   if (!clip||isLocked(clip)||S.busy||S.rendering) return;
-  commitHistory();Object.assign(clip,{fit:'contain',rotation:0,flipX:false,flipY:false});
+  commitHistory();Object.assign(clip,{fit:'contain',fill:'black',rotation:0,flipX:false,flipY:false});
   for(const key of ['scale','ox','oy','opacity']){if(clip.keyframes)delete clip.keyframes[key];clip[key]=key==='scale'||key==='opacity'?1:0;}
   renderPanels();
   drawAt(S.time);commitHistory();
@@ -4230,7 +4242,7 @@ async function startBridgeExport() {
         clips: S.clips.filter(c=>trackEnabled(c.trackId)).map((c) => {
           const src = sourceOfId(c.sourceId);
           return {
-            ducking:exportDucking(c),fit:c.fit,rotation:c.rotation,flipX:c.flipX,flipY:c.flipY,kind:c.audioOnly?'audio':src.kind,keyframes:c.keyframes,colorKey:c.audioOnly?undefined:c.colorKey, start:c.start, layer:S.tracks.filter(t=>t.kind==='visual').length-S.tracks.filter(t=>t.kind==='visual').findIndex(t=>t.id===c.trackId), opacity:Number(c.opacity??1),
+            ducking:exportDucking(c),fit:c.fit,fill:c.fill,rotation:c.rotation,flipX:c.flipX,flipY:c.flipY,kind:c.audioOnly?'audio':src.kind,keyframes:c.keyframes,colorKey:c.audioOnly?undefined:c.colorKey, start:c.start, layer:S.tracks.filter(t=>t.kind==='visual').length-S.tracks.filter(t=>t.kind==='visual').findIndex(t=>t.id===c.trackId), opacity:Number(c.opacity??1),
             id: src.bridgeId,
             in: c.in,
             out: c.out,
@@ -5369,7 +5381,7 @@ $('#btnDownloadStickerMap').addEventListener('click',()=>{const blob=new Blob([J
 /* Project files store edit decisions and media references, never API credentials. */
 const projectState={booting:true,pending:null,relinking:false,timer:0,pickerTarget:''};
 const PROJECT_KEY='vc.project.draft.v1';
-const CLIP_KEYS=['audioOnly','audioDetached','groupId','keyframes','colorKey','fit','rotation','flipX','flipY','start','in','out','scale','ox','oy','opacity','volume','muted','fadeIn','fadeOut','transitionIn','transitionOut'];
+const CLIP_KEYS=['audioOnly','audioDetached','groupId','keyframes','colorKey','fit','fill','rotation','flipX','flipY','start','in','out','scale','ox','oy','opacity','volume','muted','fadeIn','fadeOut','transitionIn','transitionOut'];
 const TEXT_KEYS=[...TEXT_DECOR_KEYS,'start','end','content','x','y','size','color','bold','bg','bgColor','bgAlpha','stroke','strokeColor','strokeWidth','shadow','spacing','caption','groupId'];
 function buildProject({draft=false}={}){
   const sources=S.sources.map(source=>({id:source.id,name:source.name,fileName:source.fileName||source.name,kind:source.kind,size:source.size,duration:source.duration,width:source.width,height:source.height,
@@ -6069,7 +6081,7 @@ for(const config of NUMERIC_FIELDS){
   $('#'+id+'Reset').addEventListener('click',()=>resetNumericValue(id));
 }
 function syncVisualInspector(clip){
-  $('#cpFit').value=clip.fit||'contain';$('#cpFlipX').checked=Boolean(clip.flipX);$('#cpFlipY').checked=Boolean(clip.flipY);
+  $('#cpFit').value=clip.fit||'contain';$('#cpFill').value=clip.fill==='blur'?'blur':'black';$('#cpFlipX').checked=Boolean(clip.flipX);$('#cpFlipY').checked=Boolean(clip.flipY);
   $('#imageMotionControls').hidden=sourceOfId(clip.sourceId)?.kind!=='image'||clip.audioOnly;
 }
 function setStaticVisual(fields){
@@ -6077,6 +6089,7 @@ function setStaticVisual(fields){
   const normalized=normalizeVisualTransform({...clip,...fields});stopPlayback();commitHistory();Object.assign(clip,normalized);finishEdit();
 }
 $('#cpFit').addEventListener('change',()=>setStaticVisual({fit:$('#cpFit').value}));
+$('#cpFill').addEventListener('change',()=>setStaticVisual({fill:$('#cpFill').value==='blur'?'blur':'black'}));
 for(const key of ['X','Y'])$('#cpFlip'+key).addEventListener('change',()=>setStaticVisual({['flip'+key]:$('#cpFlip'+key).checked}));
 for(const [id,delta]of [['cpRotateLeft',-90],['cpRotateRight',90]])$('#'+id).addEventListener('click',()=>{const c=selectedClip();if(c)setStaticVisual({rotation:(((Number(c.rotation)||0)+delta+180)%360+360)%360-180});});
 

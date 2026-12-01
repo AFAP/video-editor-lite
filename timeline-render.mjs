@@ -63,7 +63,10 @@ export async function renderTimeline(job,{ffmpeg,run,overlays,work}) {
     let move='';if(enter.type==='slideleft')move+=`+W*(1-${progress})`;if(enter.type==='slideright')move+=`-W*(1-${progress})`;
     if(leave.type==='slideleft')move+=`-W*${outProgress}`;if(leave.type==='slideright')move+=`+W*${outProgress}`;
     // Fit and zoom in one resample instead of first enlarging every layer to output resolution.
-    filters.push(`[${index}:v]trim=duration=${decimal(duration)},setpts=PTS-STARTPTS,`+
+    // 模糊填充：把同一帧铺满画布并模糊当作底板，再把完整画面叠在中间。
+    const backdrop=transform.fill==='blur'&&!keyFilter;
+    if(backdrop)filters.push(`[${index}:v]split=2[fgSrc${index}][bgSrc${index}]`);
+    filters.push(`[${backdrop?`fgSrc${index}`:`${index}:v`}]trim=duration=${decimal(duration)},setpts=PTS-STARTPTS,`+
       `scale=w='max(2,${round}(iw*(${fit})*(${initialScale})/2)*2)':h='max(2,${round}(ih*(${fit})*(${initialScale})/2)*2)':eval=${!animateAfterRotation&&clip.keyframes?.scale?.length?'frame':'init'},`+
       `setsar=1,fps=${job.fps},format=rgba${geometry.length?','+geometry.join(','):''}`+
       `${animateAfterRotation?`,scale=w='max(2,${round}(iw*(${scaleExpr})/2)*2)':h='max(2,${round}(ih*(${scaleExpr})/2)*2)':eval=frame`:''}[scaled${index}]`);
@@ -81,6 +84,17 @@ export async function renderTimeline(job,{ffmpeg,run,overlays,work}) {
       }
     }
     if(!clip.keyframes?.opacity?.length&&opacity!==1)effects.unshift(`colorchannelmixer=aa=${decimal(opacity)}`);
+    if(backdrop){
+      const sigma=Math.max(6,Math.round(Math.min(W,H)/26));
+      // 单帧图片按 cacheStill 走循环，底板分支要和前景一样先铺满时长。
+      filters.push(`[bgSrc${index}]${cacheStill(clip)?`loop=loop=-1:size=1:start=0,`:''}`+
+        `trim=duration=${decimal(duration)},setpts=PTS-STARTPTS,`+
+        `scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},gblur=sigma=${sigma},setsar=1,fps=${job.fps},format=rgba`+
+        `${effects.length?','+effects.join(','):''},setpts=PTS+${decimal(clip.start)}/TB,tpad=stop_mode=clone:stop_duration=${decimal(1/job.fps)}[backdrop${index}]`);
+      filters.push(`[${video}][backdrop${index}]overlay=0:0:`+
+        `enable='gte(t,${decimal(clip.start)})*lt(t,${decimal(clip.start+duration)})':eof_action=pass:repeatlast=0[backdropBase${index}]`);
+      video=`backdropBase${index}`;
+    }
     // Reuse the decoded, scaled still; fades and animated opacity remain downstream of the cache.
     // A source can end on its last frame while the overlay window still covers that timestamp,
     // which shows the black base for one frame. Hold one extra frame so cuts never blink.

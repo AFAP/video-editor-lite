@@ -1221,6 +1221,16 @@ test('lengths inside half a hundredth of the 0.1s grid are not reported',()=>{
   assert.equal(api.alignmentIssues().filter(issue=>issue.type==='length').length,1,'4.306 displays as 4.31 and is reported');
 });
 
+test('blur background fill round-trips through project save and load',()=>{
+  const {api}=editor(),{source,clip}=seed(api);
+  source.kind='video';
+  clip.fill='blur';
+  const project=api.buildProject();
+  assert.equal(project.clips[0].fill,'blur','saved with the clip');
+  assert.equal(api.validateProject(project).clips[0].fill,'blur','loaded back');
+  assert.throws(()=>api.validateProject({...project,clips:[{...project.clips[0],fill:'gradient'}]}),/背景填充/);
+});
+
 test('alignment check looks at clip lengths and sub-frame seams, and leaves clip positions alone',()=>{
   const {api}=editor(),{source,clip}=seed(api);
   clip.in=0;clip.out=3.38;clip.start=0.38;
